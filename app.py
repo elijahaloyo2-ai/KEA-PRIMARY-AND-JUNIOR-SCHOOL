@@ -1237,8 +1237,8 @@ elif page == "Marks Entry":
         with tab_voice_marks:
             st.markdown(f"### 🎤 Voice-Assisted Marks Entry ({target_grade} — {target_subject})")
             st.caption(
-                "Tap **Start Listening** and speak **Full Name + Marks** (e.g., *\"Robert 80\"* or *\"Achieng Otieno 75\"*). "
-                "When you finish speaking, it automatically sends, saves, and reads back the result."
+                "Tap **Start Listening**, speak **Full Name + Marks** (e.g., *\"Albert 70\"* or *\"Achieng Otieno 75\"*), "
+                "and it auto-copies to your clipboard. Paste into the box below (or type) and save."
             )
 
             if "tts_announcement" not in st.session_state:
@@ -1247,48 +1247,7 @@ elif page == "Marks Entry":
                 st.session_state.last_voice_log = ""
 
             tts_toggle = st.checkbox("🔊 Audio read-back response (Text-to-Speech)", value=True, key="voice_tts_enabled")
-            auto_send_toggle = st.checkbox("⚡ Auto-send as soon as speech finishes", value=True, key="voice_auto_send")
-
-            # Check if a voice command arrived via URL query parameter
-            qp_voice = st.query_params.get("voice_cmd", "")
-            if qp_voice and str(qp_voice).strip():
-                spoken_cmd = str(qp_voice).strip()
-                # Clear query param immediately so page refreshes don't re-save the same command
-                try:
-                    del st.query_params["voice_cmd"]
-                except Exception:
-                    st.query_params.clear()
-
-                spoken_name, parsed_score, parse_err = parse_spoken_mark_command(spoken_cmd)
-                if parse_err:
-                    msg = f"Could not understand '{spoken_cmd}'. Say name and marks, like Robert 80."
-                    st.session_state.last_voice_log = f"❌ {msg}"
-                    st.session_state.tts_announcement = msg
-                else:
-                    matched_st, conf_label, _ = match_student_by_spoken_name(spoken_name, students)
-                    if matched_st is None:
-                        msg = f"No learner matched '{spoken_name}' in {target_grade}."
-                        st.session_state.last_voice_log = f"⚠️ {msg} (Heard score: {parsed_score:.0f}%)"
-                        st.session_state.tts_announcement = msg
-                    else:
-                        try:
-                            upsert_single_subject_mark(
-                                matched_st["adm_no"],
-                                target_grade,
-                                col_key,
-                                parsed_score,
-                                existing_full_rows
-                            )
-                            resp_text = (
-                                f"Saved {parsed_score:.0f} percent for {matched_st['name']} "
-                                f"in {target_subject}, {target_grade}."
-                            )
-                            st.session_state.last_voice_log = f"✅ {resp_text} [{conf_label}]"
-                            st.session_state.tts_announcement = resp_text
-                        except Exception as e:
-                            err_msg = f"Database error saving mark for {matched_st['name']}."
-                            st.session_state.last_voice_log = f"❌ {err_msg} ({e})"
-                            st.session_state.tts_announcement = err_msg
+            auto_copy_toggle = st.checkbox("📋 Auto-copy transcript when speech finishes", value=True, key="voice_auto_copy")
 
             if st.session_state.last_voice_log:
                 st.info(st.session_state.last_voice_log)
@@ -1317,7 +1276,7 @@ elif page == "Marks Entry":
                 """
                 st.session_state.tts_announcement = ""
 
-            auto_send_js = "true" if auto_send_toggle else "false"
+            auto_copy_js = "true" if auto_copy_toggle else "false"
 
             voice_widget_html = f"""
             <div style="background:#0F172A; border:1px solid #334155; border-radius:10px; padding:14px; color:#F8FAFC; font-family:Arial,sans-serif;">
@@ -1330,17 +1289,17 @@ elif page == "Marks Entry":
                         style="background:#475569; color:white; border:none; padding:9px 14px; border-radius:6px; cursor:pointer;">
                         ⏹️ Stop
                     </button>
-                    <button id="sendNowBtn" type="button" onclick="submitVoiceToApp()"
+                    <button id="copyBtn" type="button" onclick="copySpoken()"
                         style="background:#059669; color:white; border:none; padding:9px 14px; border-radius:6px; cursor:pointer; font-weight:bold;">
-                        ⚡ Send & Save Now
+                        📋 Copy Text
                     </button>
                     <span id="micStatus" style="font-size:13px; color:#93C5FD;">Ready (Chrome / Edge)</span>
                 </div>
-                <input id="spokenOutputBox" type="text" placeholder="Speak e.g. Robert 80..."
+                <input id="spokenOutputBox" type="text" placeholder="Spoken text appears here, e.g. Albert 70"
                     style="width:100%; padding:9px 12px; border-radius:6px; border:1px solid #475569; background:#1E293B; color:#FFFFFF; font-size:14px; box-sizing:border-box;" />
             </div>
             <script>
-                const AUTO_SEND = {auto_send_js};
+                const AUTO_COPY = {auto_copy_js};
                 let recognition = null;
                 let finalTranscript = "";
 
@@ -1349,20 +1308,32 @@ elif page == "Marks Entry":
                     if (el) {{ el.textContent = msg; el.style.color = color; }}
                 }}
 
-                function submitVoiceToApp(customText) {{
+                function copySpoken(silentIfFail=false) {{
                     const box = document.getElementById("spokenOutputBox");
-                    const text = (customText !== undefined ? customText : (box ? box.value : "")).trim();
-                    if (!text) {{
-                        setStatus("Nothing spoken yet.", "#FBBF24");
+                    if (!box || !box.value.trim()) {{
+                        if (!silentIfFail) setStatus("Nothing spoken yet.", "#FBBF24");
                         return;
                     }}
-                    setStatus("Saving: " + text + "...", "#34D399");
-                    try {{
-                        const parentUrl = new URL(window.parent.location.href);
-                        parentUrl.searchParams.set("voice_cmd", text);
-                        window.parent.location.href = parentUrl.toString();
-                    }} catch (err) {{
-                        setStatus("Navigation error: " + err.message, "#F87171");
+                    const txt = box.value.trim();
+                    box.select();
+                    if (navigator.clipboard && navigator.clipboard.writeText) {{
+                        navigator.clipboard.writeText(txt).then(() => {{
+                            setStatus("Auto-copied: '" + txt + "' — paste below & tap Save.", "#34D399");
+                        }}).catch(() => {{
+                            try {{
+                                document.execCommand("copy");
+                                setStatus("Copied: '" + txt + "' — paste below & tap Save.", "#34D399");
+                            }} catch (e) {{
+                                if (!silentIfFail) setStatus("Select text above and copy manually.", "#FBBF24");
+                            }}
+                        }});
+                    }} else {{
+                        try {{
+                            document.execCommand("copy");
+                            setStatus("Copied: '" + txt + "' — paste below & tap Save.", "#34D399");
+                        }} catch (e) {{
+                            if (!silentIfFail) setStatus("Select text above and copy manually.", "#FBBF24");
+                        }}
                     }}
                 }}
 
@@ -1399,10 +1370,10 @@ elif page == "Marks Entry":
                         recognition.onend = () => {{
                             const box = document.getElementById("spokenOutputBox");
                             const captured = box ? box.value.trim() : "";
-                            if (captured && AUTO_SEND) {{
-                                submitVoiceToApp(captured);
+                            if (captured && AUTO_COPY) {{
+                                copySpoken(true);
                             }} else if (captured) {{
-                                setStatus("Captured. Tap 'Send & Save Now'.", "#34D399");
+                                setStatus("Captured! Tap 'Copy Text' then paste below.", "#34D399");
                             }} else {{
                                 setStatus("Stopped. Tap 'Start Listening' to try again.", "#CBD5E1");
                             }}
@@ -1423,6 +1394,49 @@ elif page == "Marks Entry":
             {tts_script}
             """
             st.components.v1.html(voice_widget_html, height=130)
+
+            with st.form(key=f"voice_save_form_{target_grade}_{col_key}", clear_on_submit=True):
+                voice_cmd_val = st.text_input(
+                    "Paste or Type Spoken Command (Full Name + Marks)",
+                    placeholder="e.g. Albert 70"
+                )
+                submitted_voice = st.form_submit_button("⚡ Save Voice Mark", type="primary", use_container_width=True)
+
+            if submitted_voice:
+                spoken_name, parsed_score, parse_err = parse_spoken_mark_command(voice_cmd_val)
+                if parse_err:
+                    err_txt = f"Could not parse '{voice_cmd_val}'. Say name and marks, e.g. Albert 70."
+                    st.session_state.last_voice_log = f"❌ {err_txt}"
+                    st.session_state.tts_announcement = err_txt
+                    st.rerun()
+                else:
+                    matched_st, conf_label, _ = match_student_by_spoken_name(spoken_name, students)
+                    if matched_st is None:
+                        warn_txt = f"No learner matched '{spoken_name}' in {target_grade}."
+                        st.session_state.last_voice_log = f"⚠️ {warn_txt} (Score: {parsed_score:.0f}%)"
+                        st.session_state.tts_announcement = warn_txt
+                        st.rerun()
+                    else:
+                        try:
+                            upsert_single_subject_mark(
+                                matched_st["adm_no"],
+                                target_grade,
+                                col_key,
+                                parsed_score,
+                                existing_full_rows
+                            )
+                            resp_text = (
+                                f"Saved {parsed_score:.0f} percent for {matched_st['name']} "
+                                f"in {target_subject}, {target_grade}."
+                            )
+                            st.session_state.last_voice_log = f"✅ {resp_text} [{conf_label}]"
+                            st.session_state.tts_announcement = resp_text
+                            st.rerun()
+                        except Exception as e:
+                            db_err = f"Error saving mark for {matched_st['name']}."
+                            st.session_state.last_voice_log = f"❌ {db_err} ({e})"
+                            st.session_state.tts_announcement = db_err
+                            st.rerun()
 
             with st.expander("🎯 Manual Learner Override (If Voice Name Needs Correction)", expanded=False):
                 ov_col1, ov_col2, ov_col3 = st.columns([2, 1, 1])
@@ -1460,7 +1474,7 @@ elif page == "Marks Entry":
                             st.rerun()
                         except Exception as e:
                             st.error(f"Error saving override mark: {e}")
-
+            
         with tab_excel_marks:
             st.markdown("Upload an Excel spreadsheet containing **Adm No** (or **Name**) and a score column.")
             excel_marks_file = st.file_uploader("Upload Marks Excel (.xlsx)", type=["xlsx", "xls"], key="excel_marks_uploader")
