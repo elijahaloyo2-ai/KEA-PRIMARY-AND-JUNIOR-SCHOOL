@@ -1238,10 +1238,36 @@ elif page == "Marks Entry":
             st.markdown(f"### 🎤 Voice-Assisted Marks Entry ({target_grade} — {target_subject})")
             st.caption(
                 "Click **Start Listening**, speak the learner's **full name** and **marks (0–100)** (e.g., *\"Otieno Ochieng 78\"*), "
-                "then click **Copy Transcript** and paste/apply below—or type/paste directly."
+                "then click **Copy Transcript** and paste below."
             )
 
-            voice_widget_html = """
+            if "pending_voice_entry" not in st.session_state:
+                st.session_state.pending_voice_entry = None
+            if "tts_announcement" not in st.session_state:
+                st.session_state.tts_announcement = ""
+
+            tts_toggle = st.checkbox("🔊 Read back saved marks aloud (Text-to-Speech)", value=True, key="voice_tts_enabled")
+            require_confirm = st.checkbox("✅ Require confirmation before saving to database", value=False, key="voice_require_confirm")
+
+            tts_script = ""
+            if tts_toggle and st.session_state.tts_announcement:
+                safe_msg = st.session_state.tts_announcement.replace("\\", "").replace("'", "").replace('"', "")
+                tts_script = f"""
+                <script>
+                    (function() {{
+                        if ('speechSynthesis' in window) {{
+                            window.speechSynthesis.cancel();
+                            const utter = new SpeechSynthesisUtterance("{safe_msg}");
+                            utter.rate = 1.0;
+                            utter.pitch = 1.0;
+                            window.speechSynthesis.speak(utter);
+                        }}
+                    }})();
+                </script>
+                """
+                st.session_state.tts_announcement = ""
+
+            voice_widget_html = f"""
             <div style="background:#0F172A; border:1px solid #334155; border-radius:10px; padding:14px; color:#F8FAFC; font-family:Arial,sans-serif;">
                 <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:10px;">
                     <button id="micStartBtn" type="button" onclick="startDictation()"
@@ -1265,18 +1291,18 @@ elif page == "Marks Entry":
                 let recognition = null;
                 let finalTranscript = "";
 
-                function setStatus(msg, color="#93C5FD") {
+                function setStatus(msg, color="#93C5FD") {{
                     const el = document.getElementById("micStatus");
-                    if (el) { el.textContent = msg; el.style.color = color; }
-                }
+                    if (el) {{ el.textContent = msg; el.style.color = color; }}
+                }}
 
-                function startDictation() {
+                function startDictation() {{
                     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-                    if (!SpeechRecognition) {
+                    if (!SpeechRecognition) {{
                         setStatus("SpeechRecognition not supported in this browser. Try Chrome or Edge.", "#F87171");
                         return;
-                    }
-                    try {
+                    }}
+                    try {{
                         recognition = new SpeechRecognition();
                         recognition.lang = "en-KE";
                         recognition.continuous = false;
@@ -1284,60 +1310,61 @@ elif page == "Marks Entry":
 
                         finalTranscript = "";
                         recognition.onstart = () => setStatus("Listening... speak Full Name then Marks", "#34D399");
-                        recognition.onresult = (event) => {
+                        recognition.onresult = (event) => {{
                             let interim = "";
-                            for (let i = event.resultIndex; i < event.results.length; i++) {
+                            for (let i = event.resultIndex; i < event.results.length; i++) {{
                                 const txt = event.results[i][0].transcript;
-                                if (event.results[i].isFinal) {
+                                if (event.results[i].isFinal) {{
                                     finalTranscript += txt + " ";
-                                } else {
+                                }} else {{
                                     interim += txt;
-                                }
-                            }
+                                }}
+                            }}
                             const box = document.getElementById("spokenOutputBox");
                             if (box) box.value = (finalTranscript + interim).trim();
-                        };
-                        recognition.onerror = (e) => {
+                        }};
+                        recognition.onerror = (e) => {{
                             setStatus("Mic error: " + (e.error || "check microphone permission"), "#F87171");
-                        };
-                        recognition.onend = () => {
+                        }};
+                        recognition.onend = () => {{
                             const box = document.getElementById("spokenOutputBox");
-                            if (box && box.value.trim()) {
+                            if (box && box.value.trim()) {{
                                 setStatus("Captured! Click 'Copy Transcript' then paste below.", "#34D399");
-                            } else {
+                            }} else {{
                                 setStatus("Stopped. Click 'Start Listening' to try again.", "#CBD5E1");
-                            }
-                        };
+                            }}
+                        }};
                         recognition.start();
-                    } catch (err) {
+                    }} catch (err) {{
                         setStatus("Could not start microphone: " + err.message, "#F87171");
-                    }
-                }
+                    }}
+                }}
 
-                function stopDictation() {
-                    if (recognition) {
-                        try { recognition.stop(); } catch (e) {}
-                    }
+                function stopDictation() {{
+                    if (recognition) {{
+                        try {{ recognition.stop(); }} catch (e) {{}}
+                    }}
                     setStatus("Stopped.", "#CBD5E1");
-                }
+                }}
 
-                function copyTranscript() {
+                function copyTranscript() {{
                     const box = document.getElementById("spokenOutputBox");
-                    if (!box || !box.value.trim()) {
+                    if (!box || !box.value.trim()) {{
                         setStatus("Nothing to copy yet.", "#FBBF24");
                         return;
-                    }
+                    }}
                     box.select();
-                    navigator.clipboard.writeText(box.value.trim()).then(() => {
+                    navigator.clipboard.writeText(box.value.trim()).then(() => {{
                         setStatus("Copied to clipboard! Paste into the Voice Command box below.", "#34D399");
-                    }).catch(() => {
+                    }}).catch(() => {{
                         document.execCommand("copy");
                         setStatus("Copied! Paste into the Voice Command box below.", "#34D399");
-                    });
-                }
+                    }});
+                }}
             </script>
+            {tts_script}
             """
-            st.components.v1.html(voice_widget_html, height=125)
+            st.components.v1.html(voice_widget_html, height=130)
 
             spoken_input = st.text_input(
                 "Voice Command / Transcript (Full Name + Mark)",
@@ -1356,9 +1383,20 @@ elif page == "Marks Entry":
                 if parse_err:
                     st.error(parse_err)
                 else:
-                    matched_st, conf_label, candidates = match_student_by_spoken_name(spoken_name, students)
+                    matched_st, conf_label, _ = match_student_by_spoken_name(spoken_name, students)
                     if matched_st is None:
                         st.warning(f"Spoken name **'{spoken_name}'** (Mark: **{parsed_score:.0f}%**) did not closely match a learner in {target_grade}.")
+                    elif require_confirm:
+                        st.session_state.pending_voice_entry = {
+                            "adm_no": matched_st["adm_no"],
+                            "student_name": matched_st["name"],
+                            "score": float(parsed_score),
+                            "confidence": conf_label,
+                            "grade": target_grade,
+                            "subject": target_subject,
+                            "col_key": col_key
+                        }
+                        st.rerun()
                     else:
                         if save_immediately:
                             try:
@@ -1368,6 +1406,9 @@ elif page == "Marks Entry":
                                     col_key,
                                     parsed_score,
                                     existing_full_rows
+                                )
+                                st.session_state.tts_announcement = (
+                                    f"Saved {parsed_score:.0f} percent for {matched_st['name']} in {target_subject}"
                                 )
                                 st.success(
                                     f"Saved **{parsed_score:.0f}%** for **{matched_st['name']}** "
@@ -1384,9 +1425,40 @@ elif page == "Marks Entry":
                                 "score": float(parsed_score),
                                 "confidence": conf_label
                             })
+                            st.session_state.tts_announcement = f"Queued {parsed_score:.0f} percent for {matched_st['name']}"
                             st.success(f"Queued **{matched_st['name']}** — **{parsed_score:.0f}%** [{conf_label}].")
+                            st.rerun()
 
-            # Manual override selector if spoken name was slightly off
+            if st.session_state.pending_voice_entry:
+                pend = st.session_state.pending_voice_entry
+                st.info(
+                    f"**Confirm Entry:** Learner **{pend['student_name']}** (Adm: {pend['adm_no']}) → "
+                    f"**{pend['score']:.0f}%** in **{pend['subject']}** ({pend['grade']}) — Match: *{pend['confidence']}*"
+                )
+                c_ok, c_cancel = st.columns(2)
+                with c_ok:
+                    if st.button("✅ Confirm & Save Mark", type="primary", use_container_width=True):
+                        try:
+                            upsert_single_subject_mark(
+                                pend["adm_no"],
+                                pend["grade"],
+                                pend["col_key"],
+                                pend["score"],
+                                existing_full_rows
+                            )
+                            st.session_state.tts_announcement = (
+                                f"Saved {pend['score']:.0f} percent for {pend['student_name']} in {pend['subject']}"
+                            )
+                            st.session_state.pending_voice_entry = None
+                            st.success(f"Confirmed and saved **{pend['score']:.0f}%** for **{pend['student_name']}**!")
+                            st.rerun()
+                        except Exception as e:
+                            st.error(f"Error confirming mark: {e}")
+                with c_cancel:
+                    if st.button("❌ Cancel", use_container_width=True):
+                        st.session_state.pending_voice_entry = None
+                        st.rerun()
+
             with st.expander("🎯 Manual Learner Override (If Voice Name Needs Correction)", expanded=False):
                 ov_col1, ov_col2, ov_col3 = st.columns([2, 1, 1])
                 with ov_col1:
@@ -1417,6 +1489,9 @@ elif page == "Marks Entry":
                                 override_score,
                                 existing_full_rows
                             )
+                            st.session_state.tts_announcement = (
+                                f"Saved {override_score:.0f} percent for {override_student['name']} in {target_subject}"
+                            )
                             st.success(f"Saved {override_score:.0f}% for {override_student['name']}!")
                             st.rerun()
                         except Exception as e:
@@ -1439,6 +1514,7 @@ elif page == "Marks Entry":
                                 )
                             count_saved = len(st.session_state.voice_queue)
                             st.session_state.voice_queue = []
+                            st.session_state.tts_announcement = f"Saved {count_saved} queued marks for {target_subject}"
                             st.success(f"Committed {count_saved} voice mark(s)!")
                             st.rerun()
                         except Exception as e:
