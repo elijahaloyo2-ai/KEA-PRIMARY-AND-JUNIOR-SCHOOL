@@ -139,6 +139,7 @@ def get_db_col_name(subject_name):
 # --- TEACHER SUBJECT & GRADE ASSIGNMENTS ---
 TEACHER_ASSIGNMENTS = {
     "Opondo": {
+        "class_teacher": "Grade 7",
         "assignments": [
             {"grade": "Grade 7", "subjects": ["ENGLISH", "PRETECHNICAL STUDIES"]},
             {"grade": "Grade 8", "subjects": ["ENGLISH"]},
@@ -146,14 +147,13 @@ TEACHER_ASSIGNMENTS = {
         ]
     },
     "Lucas": {
-        "class_teacher": "Grade 9",
         "assignments": [
             {"grade": "Grade 9", "subjects": ["MATHEMATICS", "AGRICULTURE"]},
             {"grade": "Grade 8", "subjects": ["INTEGRATED SCIENCE", "AGRICULTURE"]}
         ]
     },
     "Vincent": {
-        "class_teacher": "Grade 8",
+        "class_teacher": "Grade 9",
         "assignments": [
             {"grade": "Grade 8", "subjects": ["SOCIAL STUDIES", "KISWAHILI"]},
             {"grade": "Grade 7", "subjects": ["SOCIAL STUDIES"]},
@@ -161,7 +161,7 @@ TEACHER_ASSIGNMENTS = {
         ]
     },
     "Grace": {
-        "class_teacher": "Grade 7",
+        "class_teacher": "Grade 8",
         "assignments": [
             {"grade": "Grade 7", "subjects": ["MATHEMATICS", "AGRICULTURE"]},
             {"grade": "Grade 9", "subjects": ["INTEGRATED SCIENCE"]}
