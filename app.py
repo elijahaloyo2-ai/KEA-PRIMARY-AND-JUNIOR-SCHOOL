@@ -1237,21 +1237,71 @@ elif page == "Marks Entry":
         with tab_voice_marks:
             st.markdown(f"### 🎤 Voice-Assisted Marks Entry ({target_grade} — {target_subject})")
             st.caption(
-                "Click **Start Listening**, speak the learner's **full name** and **marks (0–100)** (e.g., *\"Otieno Ochieng 78\"*), "
-                "then click **Copy Transcript** and paste below."
+                "Tap **Start Listening** and speak **Full Name + Marks** (e.g., *\"Robert 80\"* or *\"Achieng Otieno 75\"*). "
+                "When you finish speaking, it automatically sends, saves, and reads back the result."
             )
 
-            if "pending_voice_entry" not in st.session_state:
-                st.session_state.pending_voice_entry = None
             if "tts_announcement" not in st.session_state:
                 st.session_state.tts_announcement = ""
+            if "last_voice_log" not in st.session_state:
+                st.session_state.last_voice_log = ""
 
-            tts_toggle = st.checkbox("🔊 Read back saved marks aloud (Text-to-Speech)", value=True, key="voice_tts_enabled")
-            require_confirm = st.checkbox("✅ Require confirmation before saving to database", value=False, key="voice_require_confirm")
+            tts_toggle = st.checkbox("🔊 Audio read-back response (Text-to-Speech)", value=True, key="voice_tts_enabled")
+            auto_send_toggle = st.checkbox("⚡ Auto-send as soon as speech finishes", value=True, key="voice_auto_send")
+
+            # Check if a voice command arrived via URL query parameter
+            qp_voice = st.query_params.get("voice_cmd", "")
+            if qp_voice and str(qp_voice).strip():
+                spoken_cmd = str(qp_voice).strip()
+                # Clear query param immediately so page refreshes don't re-save the same command
+                try:
+                    del st.query_params["voice_cmd"]
+                except Exception:
+                    st.query_params.clear()
+
+                spoken_name, parsed_score, parse_err = parse_spoken_mark_command(spoken_cmd)
+                if parse_err:
+                    msg = f"Could not understand '{spoken_cmd}'. Say name and marks, like Robert 80."
+                    st.session_state.last_voice_log = f"❌ {msg}"
+                    st.session_state.tts_announcement = msg
+                else:
+                    matched_st, conf_label, _ = match_student_by_spoken_name(spoken_name, students)
+                    if matched_st is None:
+                        msg = f"No learner matched '{spoken_name}' in {target_grade}."
+                        st.session_state.last_voice_log = f"⚠️ {msg} (Heard score: {parsed_score:.0f}%)"
+                        st.session_state.tts_announcement = msg
+                    else:
+                        try:
+                            upsert_single_subject_mark(
+                                matched_st["adm_no"],
+                                target_grade,
+                                col_key,
+                                parsed_score,
+                                existing_full_rows
+                            )
+                            resp_text = (
+                                f"Saved {parsed_score:.0f} percent for {matched_st['name']} "
+                                f"in {target_subject}, {target_grade}."
+                            )
+                            st.session_state.last_voice_log = f"✅ {resp_text} [{conf_label}]"
+                            st.session_state.tts_announcement = resp_text
+                        except Exception as e:
+                            err_msg = f"Database error saving mark for {matched_st['name']}."
+                            st.session_state.last_voice_log = f"❌ {err_msg} ({e})"
+                            st.session_state.tts_announcement = err_msg
+
+            if st.session_state.last_voice_log:
+                st.info(st.session_state.last_voice_log)
 
             tts_script = ""
             if tts_toggle and st.session_state.tts_announcement:
-                safe_msg = st.session_state.tts_announcement.replace("\\", "").replace("'", "").replace('"', "")
+                safe_msg = (
+                    st.session_state.tts_announcement
+                    .replace("\\", " ")
+                    .replace("'", " ")
+                    .replace('"', " ")
+                    .replace("\n", " ")
+                )
                 tts_script = f"""
                 <script>
                     (function() {{
@@ -1267,27 +1317,30 @@ elif page == "Marks Entry":
                 """
                 st.session_state.tts_announcement = ""
 
+            auto_send_js = "true" if auto_send_toggle else "false"
+
             voice_widget_html = f"""
             <div style="background:#0F172A; border:1px solid #334155; border-radius:10px; padding:14px; color:#F8FAFC; font-family:Arial,sans-serif;">
                 <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:10px;">
                     <button id="micStartBtn" type="button" onclick="startDictation()"
-                        style="background:#2563EB; color:white; border:none; padding:8px 14px; border-radius:6px; cursor:pointer; font-weight:bold;">
+                        style="background:#2563EB; color:white; border:none; padding:9px 14px; border-radius:6px; cursor:pointer; font-weight:bold;">
                         🎙️ Start Listening
                     </button>
                     <button id="micStopBtn" type="button" onclick="stopDictation()"
-                        style="background:#475569; color:white; border:none; padding:8px 14px; border-radius:6px; cursor:pointer;">
+                        style="background:#475569; color:white; border:none; padding:9px 14px; border-radius:6px; cursor:pointer;">
                         ⏹️ Stop
                     </button>
-                    <button id="copyTranscriptBtn" type="button" onclick="copyTranscript()"
-                        style="background:#059669; color:white; border:none; padding:8px 14px; border-radius:6px; cursor:pointer; font-weight:bold;">
-                        📋 Copy Transcript
+                    <button id="sendNowBtn" type="button" onclick="submitVoiceToApp()"
+                        style="background:#059669; color:white; border:none; padding:9px 14px; border-radius:6px; cursor:pointer; font-weight:bold;">
+                        ⚡ Send & Save Now
                     </button>
-                    <span id="micStatus" style="font-size:13px; color:#93C5FD;">Ready (Use Chrome or Edge)</span>
+                    <span id="micStatus" style="font-size:13px; color:#93C5FD;">Ready (Chrome / Edge)</span>
                 </div>
-                <input id="spokenOutputBox" type="text" placeholder="Spoken text will appear here, e.g. John Otieno 82"
+                <input id="spokenOutputBox" type="text" placeholder="Speak e.g. Robert 80..."
                     style="width:100%; padding:9px 12px; border-radius:6px; border:1px solid #475569; background:#1E293B; color:#FFFFFF; font-size:14px; box-sizing:border-box;" />
             </div>
             <script>
+                const AUTO_SEND = {auto_send_js};
                 let recognition = null;
                 let finalTranscript = "";
 
@@ -1296,10 +1349,27 @@ elif page == "Marks Entry":
                     if (el) {{ el.textContent = msg; el.style.color = color; }}
                 }}
 
+                function submitVoiceToApp(customText) {{
+                    const box = document.getElementById("spokenOutputBox");
+                    const text = (customText !== undefined ? customText : (box ? box.value : "")).trim();
+                    if (!text) {{
+                        setStatus("Nothing spoken yet.", "#FBBF24");
+                        return;
+                    }}
+                    setStatus("Saving: " + text + "...", "#34D399");
+                    try {{
+                        const parentUrl = new URL(window.parent.location.href);
+                        parentUrl.searchParams.set("voice_cmd", text);
+                        window.parent.location.href = parentUrl.toString();
+                    }} catch (err) {{
+                        setStatus("Navigation error: " + err.message, "#F87171");
+                    }}
+                }}
+
                 function startDictation() {{
                     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
                     if (!SpeechRecognition) {{
-                        setStatus("SpeechRecognition not supported in this browser. Try Chrome or Edge.", "#F87171");
+                        setStatus("SpeechRecognition not supported in this browser.", "#F87171");
                         return;
                     }}
                     try {{
@@ -1309,7 +1379,7 @@ elif page == "Marks Entry":
                         recognition.interimResults = true;
 
                         finalTranscript = "";
-                        recognition.onstart = () => setStatus("Listening... speak Full Name then Marks", "#34D399");
+                        recognition.onstart = () => setStatus("Listening... speak Full Name and Marks", "#34D399");
                         recognition.onresult = (event) => {{
                             let interim = "";
                             for (let i = event.resultIndex; i < event.results.length; i++) {{
@@ -1324,19 +1394,22 @@ elif page == "Marks Entry":
                             if (box) box.value = (finalTranscript + interim).trim();
                         }};
                         recognition.onerror = (e) => {{
-                            setStatus("Mic error: " + (e.error || "check microphone permission"), "#F87171");
+                            setStatus("Mic error: " + (e.error || "check mic permission"), "#F87171");
                         }};
                         recognition.onend = () => {{
                             const box = document.getElementById("spokenOutputBox");
-                            if (box && box.value.trim()) {{
-                                setStatus("Captured! Click 'Copy Transcript' then paste below.", "#34D399");
+                            const captured = box ? box.value.trim() : "";
+                            if (captured && AUTO_SEND) {{
+                                submitVoiceToApp(captured);
+                            }} else if (captured) {{
+                                setStatus("Captured. Tap 'Send & Save Now'.", "#34D399");
                             }} else {{
-                                setStatus("Stopped. Click 'Start Listening' to try again.", "#CBD5E1");
+                                setStatus("Stopped. Tap 'Start Listening' to try again.", "#CBD5E1");
                             }}
                         }};
                         recognition.start();
                     }} catch (err) {{
-                        setStatus("Could not start microphone: " + err.message, "#F87171");
+                        setStatus("Microphone error: " + err.message, "#F87171");
                     }}
                 }}
 
@@ -1346,118 +1419,10 @@ elif page == "Marks Entry":
                     }}
                     setStatus("Stopped.", "#CBD5E1");
                 }}
-
-                function copyTranscript() {{
-                    const box = document.getElementById("spokenOutputBox");
-                    if (!box || !box.value.trim()) {{
-                        setStatus("Nothing to copy yet.", "#FBBF24");
-                        return;
-                    }}
-                    box.select();
-                    navigator.clipboard.writeText(box.value.trim()).then(() => {{
-                        setStatus("Copied to clipboard! Paste into the Voice Command box below.", "#34D399");
-                    }}).catch(() => {{
-                        document.execCommand("copy");
-                        setStatus("Copied! Paste into the Voice Command box below.", "#34D399");
-                    }});
-                }}
             </script>
             {tts_script}
             """
             st.components.v1.html(voice_widget_html, height=130)
-
-            spoken_input = st.text_input(
-                "Voice Command / Transcript (Full Name + Mark)",
-                placeholder="e.g. Achieng Otieno 75",
-                key=f"voice_cmd_input_{target_grade}_{col_key}"
-            )
-
-            col_v1, col_v2 = st.columns([1, 1])
-            with col_v1:
-                save_immediately = st.checkbox("Save immediately to database on Apply", value=True, key="voice_save_now")
-            with col_v2:
-                apply_voice_btn = st.button("⚡ Parse & Apply Voice Mark", type="primary", use_container_width=True)
-
-            if apply_voice_btn:
-                spoken_name, parsed_score, parse_err = parse_spoken_mark_command(spoken_input)
-                if parse_err:
-                    st.error(parse_err)
-                else:
-                    matched_st, conf_label, _ = match_student_by_spoken_name(spoken_name, students)
-                    if matched_st is None:
-                        st.warning(f"Spoken name **'{spoken_name}'** (Mark: **{parsed_score:.0f}%**) did not closely match a learner in {target_grade}.")
-                    elif require_confirm:
-                        st.session_state.pending_voice_entry = {
-                            "adm_no": matched_st["adm_no"],
-                            "student_name": matched_st["name"],
-                            "score": float(parsed_score),
-                            "confidence": conf_label,
-                            "grade": target_grade,
-                            "subject": target_subject,
-                            "col_key": col_key
-                        }
-                        st.rerun()
-                    else:
-                        if save_immediately:
-                            try:
-                                upsert_single_subject_mark(
-                                    matched_st["adm_no"],
-                                    target_grade,
-                                    col_key,
-                                    parsed_score,
-                                    existing_full_rows
-                                )
-                                st.session_state.tts_announcement = (
-                                    f"Saved {parsed_score:.0f} percent for {matched_st['name']} in {target_subject}"
-                                )
-                                st.success(
-                                    f"Saved **{parsed_score:.0f}%** for **{matched_st['name']}** "
-                                    f"(Adm: {matched_st['adm_no']}) in **{target_subject}** [{conf_label}]!"
-                                )
-                                st.rerun()
-                            except Exception as e:
-                                st.error(f"Error saving voice mark: {e}")
-                        else:
-                            st.session_state.voice_queue.append({
-                                "adm_no": matched_st["adm_no"],
-                                "student_name": matched_st["name"],
-                                "spoken": spoken_input,
-                                "score": float(parsed_score),
-                                "confidence": conf_label
-                            })
-                            st.session_state.tts_announcement = f"Queued {parsed_score:.0f} percent for {matched_st['name']}"
-                            st.success(f"Queued **{matched_st['name']}** — **{parsed_score:.0f}%** [{conf_label}].")
-                            st.rerun()
-
-            if st.session_state.pending_voice_entry:
-                pend = st.session_state.pending_voice_entry
-                st.info(
-                    f"**Confirm Entry:** Learner **{pend['student_name']}** (Adm: {pend['adm_no']}) → "
-                    f"**{pend['score']:.0f}%** in **{pend['subject']}** ({pend['grade']}) — Match: *{pend['confidence']}*"
-                )
-                c_ok, c_cancel = st.columns(2)
-                with c_ok:
-                    if st.button("✅ Confirm & Save Mark", type="primary", use_container_width=True):
-                        try:
-                            upsert_single_subject_mark(
-                                pend["adm_no"],
-                                pend["grade"],
-                                pend["col_key"],
-                                pend["score"],
-                                existing_full_rows
-                            )
-                            st.session_state.tts_announcement = (
-                                f"Saved {pend['score']:.0f} percent for {pend['student_name']} in {pend['subject']}"
-                            )
-                            st.session_state.pending_voice_entry = None
-                            st.success(f"Confirmed and saved **{pend['score']:.0f}%** for **{pend['student_name']}**!")
-                            st.rerun()
-                        except Exception as e:
-                            st.error(f"Error confirming mark: {e}")
-                with c_cancel:
-                    if st.button("❌ Cancel", use_container_width=True):
-                        st.session_state.pending_voice_entry = None
-                        st.rerun()
 
             with st.expander("🎯 Manual Learner Override (If Voice Name Needs Correction)", expanded=False):
                 ov_col1, ov_col2, ov_col3 = st.columns([2, 1, 1])
@@ -1489,40 +1454,12 @@ elif page == "Marks Entry":
                                 override_score,
                                 existing_full_rows
                             )
-                            st.session_state.tts_announcement = (
-                                f"Saved {override_score:.0f} percent for {override_student['name']} in {target_subject}"
-                            )
-                            st.success(f"Saved {override_score:.0f}% for {override_student['name']}!")
+                            resp_text = f"Saved {override_score:.0f} percent for {override_student['name']} in {target_subject}."
+                            st.session_state.last_voice_log = f"✅ {resp_text}"
+                            st.session_state.tts_announcement = resp_text
                             st.rerun()
                         except Exception as e:
                             st.error(f"Error saving override mark: {e}")
-
-            if st.session_state.voice_queue:
-                st.markdown("#### 📋 Queued Voice Entries")
-                st.dataframe(pd.DataFrame(st.session_state.voice_queue), use_container_width=True, hide_index=True)
-                q_col1, q_col2 = st.columns(2)
-                with q_col1:
-                    if st.button("💾 Commit All Queued Voice Marks", type="primary"):
-                        try:
-                            for q_item in st.session_state.voice_queue:
-                                upsert_single_subject_mark(
-                                    q_item["adm_no"],
-                                    target_grade,
-                                    col_key,
-                                    q_item["score"],
-                                    existing_full_rows
-                                )
-                            count_saved = len(st.session_state.voice_queue)
-                            st.session_state.voice_queue = []
-                            st.session_state.tts_announcement = f"Saved {count_saved} queued marks for {target_subject}"
-                            st.success(f"Committed {count_saved} voice mark(s)!")
-                            st.rerun()
-                        except Exception as e:
-                            st.error(f"Error committing voice queue: {e}")
-                with q_col2:
-                    if st.button("🗑️ Clear Queue"):
-                        st.session_state.voice_queue = []
-                        st.rerun()
 
         with tab_excel_marks:
             st.markdown("Upload an Excel spreadsheet containing **Adm No** (or **Name**) and a score column.")
